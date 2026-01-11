@@ -1,0 +1,37 @@
+# Build directories
+build/
+cmake-build-*/
+Builds/
+DerivedData/
+
+# IDE/Editor files
+.vscode/
+.idea/
+*.xcodeproj/
+*.xcworkspace/
+*.sln
+*.suo
+*.user
+*.vcxproj
+*.vcxproj.user
+.DS_Store
+
+# Temporary files
+*.swp
+*~
+*.bak
+
+# Compiler/Linker Output
+*.o
+*.obj
+*.lib
+*.a
+*.dylib
+*.dll
+*.so
+
+# Binary Products (if generated outside build/)
+*.vst3
+*.component
+*.app
+*.exe
