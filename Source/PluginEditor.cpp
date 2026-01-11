@@ -31,8 +31,10 @@ void NullReverbAudioProcessorEditor::NullLookAndFeel::drawRotarySlider (juce::Gr
     // 2. "Dark Metal" Body
     // Radial gradient from bright-ish grey to black for metallic look
     juce::ColourGradient grad(juce::Colours::darkgrey.brighter(0.2f), centreX, centreY, 
-                             juce::Colours::black, max(centreX + radius, centreY + radius), 
-                             max(centreY + radius, centreY + radius), true);
+                             juce::Colours::black, juce::jmax(centreX + radius, centreY + radius), 
+                             juce::jmax(centreY + radius, centreY + radius), true);
+    
+    juce::ignoreUnused(slider);
     g.setGradientFill(grad);
     g.fillEllipse(rx, ry, rw, rw);
     
