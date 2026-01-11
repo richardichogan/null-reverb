@@ -10,18 +10,51 @@
 #include "BinaryData.h"
 
 //==============================================================================
-// Minimal "Null" Look - RESET
+// Minimal "Null" Look - Vector Knobs Implementation
 //==============================================================================
 
 NullReverbAudioProcessorEditor::NullLookAndFeel::NullLookAndFeel()
 {
-    // Basic Colours
-    setColour(juce::Slider::rotarySliderFillColourId, juce::Colours::red);
-    setColour(juce::Slider::thumbColourId, juce::Colours::white);
 }
 
-// Removing custom drawRotarySlider and drawLinearSlider to force default look
-// Removing all custom graphics code to start from scratch.
+void NullReverbAudioProcessorEditor::NullLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos, float rotaryStartAngle, float rotaryEndAngle, juce::Slider& slider)
+{
+    // 1. Calculate Geometry
+    // Ensure we strictly stay within bounds and don't draw any bounding boxes
+    auto radius = (float) juce::jmin (width / 2, height / 2) - 10.0f; // Padding to be safe
+    auto centreX = (float) x + (float) width  * 0.5f;
+    auto centreY = (float) y + (float) height * 0.5f;
+    auto rx = centreX - radius;
+    auto ry = centreY - radius;
+    auto rw = radius * 2.0f;
+    
+    // 2. "Dark Metal" Body
+    // Radial gradient from bright-ish grey to black for metallic look
+    juce::ColourGradient grad(juce::Colours::darkgrey.brighter(0.2f), centreX, centreY, 
+                             juce::Colours::black, max(centreX + radius, centreY + radius), 
+                             max(centreY + radius, centreY + radius), true);
+    g.setGradientFill(grad);
+    g.fillEllipse(rx, ry, rw, rw);
+    
+    // 3. Inner indent (optional, adds depth)
+    g.setColour(juce::Colours::black.withAlpha(0.5f));
+    g.drawEllipse(rx, ry, rw, rw, 2.0f);
+    
+    // 4. Pointer / Indicator
+    // Vector rectangle pointer
+    juce::Path p;
+    auto pointerLength = radius * 0.8f;
+    auto pointerThickness = 4.0f;
+    p.addRectangle(-pointerThickness * 0.5f, -radius, pointerThickness, pointerLength);
+    
+    // Rotate
+    auto angle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
+    p.applyTransform(juce::AffineTransform::rotation(angle).translated(centreX, centreY));
+    
+    // Draw Pointer
+    g.setColour(juce::Colours::white.darker(0.1f));
+    g.fillPath(p);
+}
 
 //==============================================================================
 NullReverbAudioProcessorEditor::NullReverbAudioProcessorEditor(NullReverbAudioProcessor& p)
@@ -70,36 +103,59 @@ void NullReverbAudioProcessorEditor::configureSlider(juce::Slider& slider, const
 //==============================================================================
 void NullReverbAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    // CLEANED PAINT ROUTINE
-    g.fillAll(juce::Colours::black);
+    // 1. Dark Background
+    g.fillAll(juce::Colour(0xff1a1a1a)); // Dark grey background
     
-    // 1. Background
     if (imgBackground.isValid())
-        g.drawImage(imgBackground, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+         g.drawImage(imgBackground, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
     
-    // 2. Simple Text
-    g.setColour(juce::Colours::white);
-    g.setFont(20.0f);
-    g.drawText("NULL REVERB", getLocalBounds().removeFromTop(40), juce::Justification::centred, false);
+    // 2. Main Title
+    g.setColour(juce::Colours::white.withAlpha(0.9f));
+    g.setFont(24.0f);
+    g.drawText("NULL REVERB", getLocalBounds().removeFromTop(50), juce::Justification::centred, false);
     
-    // NO VISUALIZER. NO CUSTOM SHAPES.
+    // 3. Parameter Labels
+    g.setFont(14.0f);
+    g.setColour(juce::Colours::grey.brighter(0.5f));
     
-    g.setFont(12.0f);
-    g.drawText("v1.13.00 (RESET)", getLocalBounds().removeFromBottom(20), juce::Justification::bottomRight, false);
+    auto area = getLocalBounds().reduced(20);
+    area.removeFromTop(50); // Skip header
+    int w = area.getWidth() / 5;
+    
+    // Helper to draw label centered over slider column
+    auto drawLabel = [&](juce::String text, int index) {
+        auto r = area;
+        r.setWidth(w);
+        r.setX(area.getX() + index * w);
+        r.setHeight(20); // Label height
+        g.drawText(text.toUpperCase(), r, juce::Justification::centred, false);
+    };
+    
+    drawLabel("Void", 0);
+    drawLabel("Drift", 1);
+    drawLabel("Attack", 2);
+    drawLabel("Mix", 3);
+    drawLabel("Damp", 4);
+    
+    // 4. Version
+    g.setFont(10.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.2f));
+    g.drawText("v1.13.01", getLocalBounds().removeFromBottom(20), juce::Justification::bottomRight, false);
 }
 
 void NullReverbAudioProcessorEditor::resized()
 {
     auto area = getLocalBounds().reduced(20);
-    area.removeFromTop(40); // Header
+    area.removeFromTop(50); // Header
+    area.removeFromTop(30); // Labels space
     
     int w = area.getWidth() / 5;
     
-    voidSlider.setBounds(area.removeFromLeft(w));
-    driftSlider.setBounds(area.removeFromLeft(w));
-    attackSlider.setBounds(area.removeFromLeft(w));
-    mixSlider.setBounds(area.removeFromLeft(w));
-    dampSlider.setBounds(area.removeFromLeft(w));
+    voidSlider.setBounds(area.removeFromLeft(w).reduced(5));
+    driftSlider.setBounds(area.removeFromLeft(w).reduced(5));
+    attackSlider.setBounds(area.removeFromLeft(w).reduced(5));
+    mixSlider.setBounds(area.removeFromLeft(w).reduced(5));
+    dampSlider.setBounds(area.removeFromLeft(w).reduced(5));
     
     if (registrationOverlay.isVisible())
         registrationOverlay.setBounds(getLocalBounds());

@@ -13,7 +13,7 @@ juce_add_plugin(NullReverb
     PLUGIN_MANUFACTURER_CODE NulI
     PLUGIN_CODE AmBl
     FORMATS AU VST3 Standalone
-    PRODUCT_NAME "Ambient Bloom"
+    PRODUCT_NAME "Null Reverb"
     BUNDLE_ID "com.nullinvocation.ambientbloom"
     
     # Resources
