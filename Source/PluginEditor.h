@@ -8,6 +8,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <vector>
 #include "PluginProcessor.h"
 #include "LicenseManager.h"
 
@@ -38,6 +39,23 @@ private:
     NullLookAndFeel nullLookAndFeel;
     juce::Image imgBackground; // Background image
     
+    // Animation state
+    float animationTime = 0.0f;
+    float displayedLevel = 0.0f;
+    juce::Random random;
+
+    struct NebulaBlob
+    {
+        float angle;
+        float distance;
+        float radius;
+        float speed;
+        float hue;
+        float flickerPhase;
+    };
+    std::vector<NebulaBlob> nebulaBlobs;
+    void regenerateNebula();
+    
     // Active Parameters
     juce::Slider voidSlider;   // Was Bloom
     juce::Slider driftSlider;
@@ -55,40 +73,30 @@ private:
     // Internal Helper
     void configureSlider(juce::Slider& slider, const juce::String& paramId, std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& attachment);
     
-    // Registration Overlay (kept minimal)
+    // Registration Overlay
     class RegistrationOverlay : public juce::Component
     {
     public:
-        RegistrationOverlay(LicenseManager& lm, std::function<void()> onRegister)
-           : licenseManager(lm), onRegisterCallback(onRegister) 
-        {
-             registerButton.setButtonText("Unlock Mode");
-             registerButton.onClick = [this] { 
-                 // Auto-unlock for simplicity in this dev phase
-                 juce::String email = "dev@null.com";
-                 juce::String key = LicenseManager::generateKeyForEmail(email);
-                 licenseManager.registerProduct(email, key); 
-                 if(onRegisterCallback) onRegisterCallback();
-             };
-             addAndMakeVisible(registerButton);
-        }
-        
-        void paint(juce::Graphics& g) override {
-            g.fillAll(juce::Colours::black.withAlpha(0.85f));
-            g.setColour(juce::Colours::white);
-            g.setFont(16.0f);
-            g.drawText("NULL REVERB - UNLOCKED", getLocalBounds().removeFromTop(100), juce::Justification::centred, true);
-        }
-        
-        void resized() override {
-            auto area = getLocalBounds().getCentre().toInt();
-            registerButton.setBounds(area.x - 60, area.y, 120, 24);
-        }
+        RegistrationOverlay(LicenseManager& lm, std::function<void()> onRegistered);
+        void paint(juce::Graphics& g) override;
+        void resized() override;
         
     private:
         LicenseManager& licenseManager;
-        std::function<void()> onRegisterCallback;
+        std::function<void()> onRegisteredCallback;
+        
+        juce::Label titleLabel;
+        juce::Label instructionLabel;
+        juce::Label emailLabel;
+        juce::TextEditor emailEditor;
+        juce::Label keyLabel;
+        juce::TextEditor keyEditor;
+        juce::Label statusLabel;
+        
         juce::TextButton registerButton;
+        juce::TextButton getLicenseButton;
+        
+        void checkLicense();
     };
     
     RegistrationOverlay registrationOverlay;

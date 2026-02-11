@@ -2,7 +2,7 @@
 set -e
 
 PLUGIN_NAME="Null Reverb"
-VERSION_NUMBER="1.13.01"
+VERSION_NUMBER="1.13.08"
 VERSION_TAG="v$VERSION_NUMBER"
 VST3_TARGET_DIR="$HOME/Library/Audio/Plug-Ins/VST3"
 AU_TARGET_DIR="$HOME/Library/Audio/Plug-Ins/Components"

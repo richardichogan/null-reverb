@@ -72,8 +72,12 @@ juce::String LicenseManager::generateKeyForEmail(const juce::String& email)
 
 void LicenseManager::loadLicense()
 {
+    // On macOS, userApplicationDataDirectory is ~/Library
+    // So we create: ~/Library/Application Support/Null-Invocation/NullReverb/
     auto appDataDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("Null-Invocation/NullReverb");
+        .getChildFile("Application Support")
+        .getChildFile("Null-Invocation")
+        .getChildFile("NullReverb");
         
     auto licenseFile = appDataDir.getChildFile("license.dat");
     
@@ -98,8 +102,12 @@ void LicenseManager::loadLicense()
 
 void LicenseManager::saveLicense(const juce::String& email, const juce::String& key)
 {
+    // On macOS, userApplicationDataDirectory is ~/Library
+    // So we create: ~/Library/Application Support/Null-Invocation/NullReverb/
     auto appDataDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("Null-Invocation/NullReverb");
+        .getChildFile("Application Support")
+        .getChildFile("Null-Invocation")
+        .getChildFile("NullReverb");
         
     appDataDir.createDirectory();
     
