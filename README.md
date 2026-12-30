@@ -81,21 +81,17 @@ Following these steps guarantees every beta drop is test-verified, rebuilt, and 
 Download the installer from:
 `https://nullinvea6mnr54in6es.blob.core.windows.net/downloads/NullReverb_Mac_v1.0.0.zip`
 
+That installer was made before the registration screen was removed, so it still asks for a key. Until it is replaced, build from source instead.
+
 ## License
 
-Free to use with email registration.
-
-To generate a license key for testing:
-```bash
-# The key is MD5(email + "NULL_INVOCATION_SECRET_2025_REVERB") - first 16 chars
-```
+Free to use. No registration or key needed.
 
 ## Technical Details
 
 - **Sample Rate:** Up to 192kHz
 - **Format:** VST3, AU, Standalone
 - **Tail:** 3 seconds
-- **License System:** Offline validation with MD5 hashing
 
 ## Credits
 

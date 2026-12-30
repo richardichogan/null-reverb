@@ -10,7 +10,6 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <vector>
 #include "PluginProcessor.h"
-#include "LicenseManager.h"
 
 class NullReverbAudioProcessorEditor : public juce::AudioProcessorEditor, public juce::Timer
 {
@@ -24,7 +23,6 @@ public:
 
 private:
     NullReverbAudioProcessor& audioProcessor;
-    LicenseManager licenseManager;
     
     // Minimal "Null" Look
     class NullLookAndFeel : public juce::LookAndFeel_V4
@@ -72,34 +70,6 @@ private:
     
     // Internal Helper
     void configureSlider(juce::Slider& slider, const juce::String& paramId, std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& attachment);
-    
-    // Registration Overlay
-    class RegistrationOverlay : public juce::Component
-    {
-    public:
-        RegistrationOverlay(LicenseManager& lm, std::function<void()> onRegistered);
-        void paint(juce::Graphics& g) override;
-        void resized() override;
-        
-    private:
-        LicenseManager& licenseManager;
-        std::function<void()> onRegisteredCallback;
-        
-        juce::Label titleLabel;
-        juce::Label instructionLabel;
-        juce::Label emailLabel;
-        juce::TextEditor emailEditor;
-        juce::Label keyLabel;
-        juce::TextEditor keyEditor;
-        juce::Label statusLabel;
-        
-        juce::TextButton registerButton;
-        juce::TextButton getLicenseButton;
-        
-        void checkLicense();
-    };
-    
-    RegistrationOverlay registrationOverlay;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NullReverbAudioProcessorEditor)
 };

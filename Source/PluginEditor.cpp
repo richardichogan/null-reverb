@@ -63,11 +63,7 @@ void NullReverbAudioProcessorEditor::NullLookAndFeel::drawRotarySlider (juce::Gr
 
 //==============================================================================
 NullReverbAudioProcessorEditor::NullReverbAudioProcessorEditor(NullReverbAudioProcessor& p)
-    : AudioProcessorEditor(&p), audioProcessor(p),
-      registrationOverlay(licenseManager, [this]() { 
-          registrationOverlay.setVisible(false); 
-          repaint(); 
-      })
+    : AudioProcessorEditor(&p), audioProcessor(p)
 {
     // Load Assets (Background kept)
     imgBackground = juce::ImageCache::getFromMemory(BinaryData::backgroundimage_png, BinaryData::backgroundimage_pngSize);
@@ -90,11 +86,6 @@ NullReverbAudioProcessorEditor::NullReverbAudioProcessorEditor(NullReverbAudioPr
     initSlider(mixSlider, "mix", mixAttachment);
     initSlider(dampSlider, "damp", dampAttachment);
 
-    // Registration
-    addAndMakeVisible(registrationOverlay);
-    if (licenseManager.isRegistered())
-        registrationOverlay.setVisible(false);
-    
     setSize(600, 400);
     
     // Start timer for smooth animation updates
@@ -403,9 +394,6 @@ void NullReverbAudioProcessorEditor::resized()
     
     // Bottom-right: DAMP
     dampSlider.setBounds(getWidth() - margin - cornerKnobSize, getHeight() - margin - cornerKnobSize - 40, cornerKnobSize, cornerKnobSize);
-    
-    if (registrationOverlay.isVisible())
-        registrationOverlay.setBounds(getLocalBounds());
 }
 
 void NullReverbAudioProcessorEditor::timerCallback()
@@ -417,169 +405,4 @@ void NullReverbAudioProcessorEditor::timerCallback()
     displayedLevel = (1.0f - smoothing) * displayedLevel + smoothing * target;
 
     repaint(); // Continuously repaint to update arcs and animation smoothly
-}
-
-//==============================================================================
-// RegistrationOverlay Implementation
-//==============================================================================
-NullReverbAudioProcessorEditor::RegistrationOverlay::RegistrationOverlay(LicenseManager& lm, std::function<void()> onRegistered)
-    : licenseManager(lm), onRegisteredCallback(onRegistered)
-{
-    // Title
-    titleLabel.setText("REGISTRATION REQUIRED", juce::dontSendNotification);
-    titleLabel.setFont(juce::Font(28.0f, juce::Font::bold));
-    titleLabel.setJustificationType(juce::Justification::centred);
-    titleLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc5b358)); // Gold
-    addAndMakeVisible(titleLabel);
-    
-    // Instructions
-    instructionLabel.setText("Please enter your email and license key to unlock Null Reverb.", juce::dontSendNotification);
-    instructionLabel.setFont(juce::Font(15.0f, juce::Font::plain));
-    instructionLabel.setJustificationType(juce::Justification::centred);
-    instructionLabel.setColour(juce::Label::textColourId, juce::Colour(0xffe0e0e0));
-    addAndMakeVisible(instructionLabel);
-    
-    // Email Input
-    emailLabel.setText("Email Address", juce::dontSendNotification);
-    emailLabel.setFont(juce::Font(12.0f, juce::Font::bold));
-    emailLabel.setJustificationType(juce::Justification::centred);
-    emailLabel.setColour(juce::Label::textColourId, juce::Colour(0xff808080));
-    addAndMakeVisible(emailLabel);
-    
-    emailEditor.setJustification(juce::Justification::centred);
-    emailEditor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff0f0f0f));
-    emailEditor.setColour(juce::TextEditor::textColourId, juce::Colour(0xffffffff));
-    emailEditor.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff3a3a3a));
-    emailEditor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xffc5b358)); // Gold
-    addAndMakeVisible(emailEditor);
-    
-    // Key Input
-    keyLabel.setText("License Key", juce::dontSendNotification);
-    keyLabel.setFont(juce::Font(12.0f, juce::Font::bold));
-    keyLabel.setJustificationType(juce::Justification::centred);
-    keyLabel.setColour(juce::Label::textColourId, juce::Colour(0xff808080));
-    addAndMakeVisible(keyLabel);
-    
-    keyEditor.setJustification(juce::Justification::centred);
-    keyEditor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff0f0f0f));
-    keyEditor.setColour(juce::TextEditor::textColourId, juce::Colour(0xffffffff));
-    keyEditor.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff3a3a3a));
-    keyEditor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xffc5b358)); // Gold
-    addAndMakeVisible(keyEditor);
-    
-    // Status
-    statusLabel.setText("", juce::dontSendNotification);
-    statusLabel.setJustificationType(juce::Justification::centred);
-    statusLabel.setFont(juce::Font(14.0f, juce::Font::bold));
-    statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffff4444));
-    addAndMakeVisible(statusLabel);
-    
-    // Register Button
-    registerButton.setButtonText("UNLOCK PLUGIN");
-    registerButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffc5b358)); // Gold
-    registerButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff050505)); // Black Text
-    registerButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffd4c46a)); // Lighter Gold
-    registerButton.onClick = [this]() { checkLicense(); };
-    addAndMakeVisible(registerButton);
-    
-    // Get License Button (Styled as link)
-    getLicenseButton.setButtonText("Get Free License");
-    getLicenseButton.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-    getLicenseButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffc5b358)); // Gold
-    getLicenseButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xffe0d070)); // Lighter Gold
-    getLicenseButton.onClick = []() { juce::URL("https://nullinvocation.themicrosoftcloudblog.com/register").launchInDefaultBrowser(); };
-    addAndMakeVisible(getLicenseButton);
-}
-
-void NullReverbAudioProcessorEditor::RegistrationOverlay::checkLicense()
-{
-    auto email = emailEditor.getText();
-    auto key = keyEditor.getText();
-    
-    if (email.isEmpty() || key.isEmpty())
-    {
-        statusLabel.setText("Please fill in all fields", juce::dontSendNotification);
-        return;
-    }
-    
-    if (licenseManager.registerProduct(email, key))
-    {
-        statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xff44ff44));
-        statusLabel.setText("Registration Successful!", juce::dontSendNotification);
-        
-        // Delay slightly to show success message
-        juce::Timer::callAfterDelay(1000, [this]() {
-            if (onRegisteredCallback)
-                onRegisteredCallback();
-        });
-    }
-    else
-    {
-        statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffff4444));
-        statusLabel.setText("Invalid Email or Key", juce::dontSendNotification);
-    }
-}
-
-void NullReverbAudioProcessorEditor::RegistrationOverlay::paint(juce::Graphics& g)
-{
-    // Semi-transparent background to block UI
-    g.fillAll(juce::Colour(0xee000000));
-    
-    // Dialog box - make it slightly larger
-    auto bounds = getLocalBounds().toFloat().reduced(60, 30);
-    
-    // Drop shadow
-    juce::DropShadow shadow(juce::Colours::black.withAlpha(0.8f), 20, {0, 10});
-    shadow.drawForRectangle(g, bounds.toNearestInt());
-    
-    // Background gradient - Darker, more industrial
-    g.setGradientFill(juce::ColourGradient(
-        juce::Colour(0xff151515), bounds.getCentreX(), bounds.getY(),
-        juce::Colour(0xff050505), bounds.getCentreX(), bounds.getBottom(),
-        false));
-    g.fillRoundedRectangle(bounds, 8.0f); // Sharper corners
-    
-    // Border - Gold/Bronze accent
-    g.setColour(juce::Colour(0xffc5b358).withAlpha(0.3f));
-    g.drawRoundedRectangle(bounds, 8.0f, 1.0f);
-    
-    // Inner highlight
-    g.setColour(juce::Colour(0xffffffff).withAlpha(0.03f));
-    g.drawRoundedRectangle(bounds.reduced(1), 8.0f, 1.0f);
-}
-
-void NullReverbAudioProcessorEditor::RegistrationOverlay::resized()
-{
-    // Match the bounds in paint()
-    auto bounds = getLocalBounds().reduced(60, 30);
-    auto area = bounds.reduced(30, 20);
-    
-    // Title
-    titleLabel.setBounds(area.removeFromTop(35));
-    
-    // Instructions
-    instructionLabel.setBounds(area.removeFromTop(25));
-    
-    area.removeFromTop(15); // Spacer
-    
-    // Email
-    emailLabel.setBounds(area.removeFromTop(20));
-    emailEditor.setBounds(area.removeFromTop(30).withSizeKeepingCentre(320, 30));
-    
-    area.removeFromTop(10); // Spacer
-    
-    // Key
-    keyLabel.setBounds(area.removeFromTop(20));
-    keyEditor.setBounds(area.removeFromTop(30).withSizeKeepingCentre(320, 30));
-    
-    area.removeFromTop(15); // Spacer
-    
-    // Status
-    statusLabel.setBounds(area.removeFromTop(25));
-    
-    // Buttons
-    auto buttonArea = area.removeFromTop(40);
-    registerButton.setBounds(buttonArea.withSizeKeepingCentre(160, 35));
-    
-    getLicenseButton.setBounds(area.removeFromBottom(30).withSizeKeepingCentre(140, 25));
 }

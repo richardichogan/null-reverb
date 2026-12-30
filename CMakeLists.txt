@@ -34,8 +34,6 @@ target_sources(NullReverb
         Source/PluginProcessor.h
         Source/PluginEditor.cpp
         Source/PluginEditor.h
-        Source/LicenseManager.cpp
-        Source/LicenseManager.h
         
         # DSP Modules
         Source/dsp/Utilities.h
@@ -64,7 +62,6 @@ target_link_libraries(NullReverb
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
-        juce::juce_cryptography
         NullReverbAssets
     PUBLIC
         juce::juce_recommended_config_flags
