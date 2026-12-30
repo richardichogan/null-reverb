@@ -83,7 +83,7 @@ void SpectralBlur::prepare (double sampleRate, int)
 void SpectralBlur::setParams (float bloom, float drift, float attack, float damp)
 {
     // Void: seconds for the tail to fade by 60 dB, 1.2 at the bottom to 60 at the top
-    const float tail = 1.2f * std::pow (50.0f, bloom);
+    const float tail = tailSeconds (bloom);
     decay.target = std::pow (10.0f, -3.0f * loopSeconds / tail);
 
     // Long tails pile up, so let in a little less as the void opens

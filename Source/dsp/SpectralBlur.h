@@ -32,6 +32,9 @@ public:
 
     void process (juce::AudioBuffer<float>& audio);
 
+    // How long the tail takes to fade by 60 dB
+    static float tailSeconds (float bloom) { return 1.2f * std::pow (50.0f, bloom); }
+
 private:
     // Circular buffer that can be read between samples
     struct Line

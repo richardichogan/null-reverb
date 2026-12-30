@@ -1,408 +1,315 @@
 /*
   ==============================================================================
     PluginEditor.cpp
-    Null Reverb - "Event Horizon" Interface
+    Null Reverb - the window, and the void in the middle of it
+
+    The light really is bent round the hole: rays are traced through a gravity
+    field once, when the first window opens. After that each frame only has to
+    move the glowing gas along paths that are already known, which is cheap.
   ==============================================================================
 */
 
-#include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "BinaryData.h"
+#include <thread>
 
-#include <algorithm>
-#include <array>
-#include <utility>
-#include <vector>
-
-//==============================================================================
-// Minimal "Null" Look - Vector Knobs Implementation
-//==============================================================================
-
-NullReverbAudioProcessorEditor::NullLookAndFeel::NullLookAndFeel()
+namespace
 {
-}
+    constexpr float innerEdge = 2.3f, farthest = 9.0f;
+    constexpr int ringCount = 1024, turnCount = 1024;
 
-void NullReverbAudioProcessorEditor::NullLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos, float rotaryStartAngle, float rotaryEndAngle, juce::Slider& slider)
-{
-    // 1. Calculate Geometry
-    auto radius = (float) juce::jmin (width, height) * 0.5f - 10.0f;
-    auto centreX = (float) x + (float) width  * 0.5f;
-    auto centreY = (float) y + (float) height * 0.5f;
-    auto rx = centreX - radius;
-    auto ry = centreY - radius;
-    auto rw = radius * 2.0f;
-    
-    juce::ignoreUnused(slider, sliderPos, rotaryStartAngle, rotaryEndAngle);
-    
-    // 2. "Dark Metal" Body
-    const float farCoordinate = std::max(centreX + radius, centreY + radius);
-    juce::ColourGradient grad(juce::Colours::darkgrey.brighter(0.2f), centreX, centreY, 
-                             juce::Colours::black, farCoordinate, 
-                             farCoordinate, true);
-    g.setGradientFill(grad);
-    g.fillEllipse(rx, ry, rw, rw);
-    
-    // 3. Inner indent (adds depth)
-    g.setColour(juce::Colours::black.withAlpha(0.5f));
-    g.drawEllipse(rx, ry, rw, rw, 2.0f);
-    
-    // 4. Pointer / Indicator
-    juce::Path p;
-    auto pointerLength = radius * 0.8f;
-    auto pointerThickness = 4.0f;
-    p.addRectangle(-pointerThickness * 0.5f, -radius, pointerThickness, pointerLength);
-    
-    // Rotate
-    auto currentAngle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
-    p.applyTransform(juce::AffineTransform::rotation(currentAngle).translated(centreX, centreY));
-    
-    // Draw Pointer
-    g.setColour(juce::Colours::white.withAlpha(0.95f));
-    g.fillPath(p);
-}
+    // Where one ray crosses the disc of gas
+    struct Crossing { float radius = 0.0f, angle = 0.0f, boost = 0.0f; };
+    struct Ray { Crossing cross[2]; int count = 0; bool swallowed = false; };
 
-//==============================================================================
-NullReverbAudioProcessorEditor::NullReverbAudioProcessorEditor(NullReverbAudioProcessor& p)
-    : AudioProcessorEditor(&p), audioProcessor(p)
-{
-    // Load Assets (Background kept)
-    imgBackground = juce::ImageCache::getFromMemory(BinaryData::backgroundimage_png, BinaryData::backgroundimage_pngSize);
-
-    // Minimal Look
-    setLookAndFeel(&nullLookAndFeel);
-    
-    // Configure Sliders
-    auto initSlider = [&](juce::Slider& s, const juce::String& id, std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att)
+    struct Traced
     {
-        configureSlider(s, id, att);
-        s.setSliderStyle(juce::Slider::RotaryVerticalDrag); // Standard
-        s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        s.onValueChange = [this] { repaint(); }; // Repaint parent when slider changes
-    };
+        static constexpr int w = 1440, h = 720;
+        static constexpr float spanX = 1.74f, spanY = 0.87f;
+        std::vector<Ray> rays = std::vector<Ray> ((size_t) (w * h));
 
-    initSlider(voidSlider, "bloom", voidAttachment);
-    initSlider(driftSlider, "drift", driftAttachment);
-    initSlider(attackSlider, "darkness", attackAttachment);
-    initSlider(mixSlider, "mix", mixAttachment);
-    initSlider(dampSlider, "damp", dampAttachment);
-
-    setSize(600, 400);
-    
-    // Start timer for smooth animation updates
-    startTimer(30); // ~33fps for smooth arc updates
-
-    regenerateNebula();
-}
-
-NullReverbAudioProcessorEditor::~NullReverbAudioProcessorEditor()
-{
-    setLookAndFeel(nullptr);
-}
-
-void NullReverbAudioProcessorEditor::regenerateNebula()
-{
-    nebulaBlobs.clear();
-    constexpr int blobCount = 36;
-    for (int i = 0; i < blobCount; ++i)
-    {
-        NebulaBlob blob;
-        blob.angle = random.nextFloat() * juce::MathConstants<float>::twoPi;
-    blob.distance = 18.0f + random.nextFloat() * 70.0f;
-    blob.radius = 28.0f + random.nextFloat() * 65.0f;
-        blob.speed = 0.1f + random.nextFloat() * 0.5f;
-        blob.hue = 0.5f + random.nextFloat() * 0.28f; // teal through magenta range
-        blob.flickerPhase = random.nextFloat() * juce::MathConstants<float>::twoPi;
-        nebulaBlobs.push_back(blob);
-    }
-}
-
-void NullReverbAudioProcessorEditor::configureSlider(juce::Slider& slider, const juce::String& paramId, std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& attachment)
-{
-    addAndMakeVisible(slider);
-    attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.getParameters(), paramId, slider);
-}
-
-//==============================================================================
-void NullReverbAudioProcessorEditor::paint(juce::Graphics& g)
-{
-    // 1. Dark Background
-    g.fillAll(juce::Colour(0xff1a1a1a)); // Dark grey background
-    
-    if (imgBackground.isValid())
-         g.drawImage(imgBackground, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
-    
-    // 2. Main Title
-    g.setColour(juce::Colours::white.withAlpha(0.9f));
-    g.setFont(24.0f);
-    g.drawText("NULL REVERB", getLocalBounds().removeFromTop(50), juce::Justification::centred, false);
-    
-    // 3. Audio-Reactive Nebula behind VOID knob
-    auto voidBounds = voidSlider.getBounds();
-    const float voidCentreX = static_cast<float>(voidBounds.getCentreX());
-    const float voidCentreY = static_cast<float>(voidBounds.getCentreY());
-    const float voidRadius  = static_cast<float>(voidBounds.getWidth()) * 0.5f;
-
-    const float audioLevel = displayedLevel;
-    const float breathing  = 1.0f + 0.08f * std::sin(animationTime * 0.5f);
-    const float nebulaRadius = voidRadius * (0.85f + audioLevel * 1.05f) * breathing;
-
-    auto innerColour = juce::Colour::fromHSV(0.56f + 0.02f * std::sin(animationTime * 0.25f),
-                                             0.25f + audioLevel * 0.4f,
-                                             0.95f,
-                                             0.25f + audioLevel * 0.4f);
-    auto outerColour = juce::Colour::fromHSV(innerColour.getHue() + 0.05f,
-                                             0.9f,
-                                             0.1f,
-                                             0.0f);
-    juce::ColourGradient baseGlow(innerColour, voidCentreX, voidCentreY,
-                                  outerColour, voidCentreX, voidCentreY + nebulaRadius, true);
-    g.setGradientFill(baseGlow);
-    g.fillEllipse(voidCentreX - nebulaRadius,
-                  voidCentreY - nebulaRadius,
-                  nebulaRadius * 2.0f,
-                  nebulaRadius * 2.0f);
-
-    struct ControlColour { juce::Slider* slider; juce::Colour colour; };
-    const std::array<ControlColour, 4> controlColours = {{
-        { &driftSlider,  juce::Colour::fromRGB( 64, 196, 255) }, // teal drift
-        { &attackSlider, juce::Colour::fromRGB(173, 120, 255) }, // violet attack
-        { &mixSlider,    juce::Colour::fromRGB(255, 120, 198) }, // magenta mix
-        { &dampSlider,   juce::Colour::fromRGB(118, 255, 214) }  // aqua damp
-    }};
-
-    auto sliderNorm = [](juce::Slider* s)
-    {
-        const double range = s->getMaximum() - s->getMinimum();
-        if (range == 0.0)
-            return 0.0f;
-        return static_cast<float>((s->getValue() - s->getMinimum()) / range);
-    };
-
-    auto controlTint = [&](float phase)
-    {
-        juce::Colour tint = juce::Colours::transparentBlack;
-        float totalWeight = 0.0f;
-
-        for (const auto& entry : controlColours)
+        struct V
         {
-            const float norm = sliderNorm(entry.slider);
-            float weight = (0.25f + norm * 0.9f) * (0.7f + 0.3f * std::sin(phase + norm * juce::MathConstants<float>::twoPi));
-            weight *= 0.8f + 0.4f * audioLevel;
+            float x, y, z;
+            V operator+ (V o) const { return { x + o.x, y + o.y, z + o.z }; }
+            V operator* (float s) const { return { x * s, y * s, z * s }; }
+            float dot (V o) const { return x * o.x + y * o.y + z * o.z; }
+            V cross (V o) const { return { y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x }; }
+            V unit() const { return *this * (1.0f / std::sqrt (dot (*this))); }
+        };
 
-            if (totalWeight <= 0.0f)
+        static Ray trace (float ux, float uy)
+        {
+            Ray ray;
+            const float tilt = -0.17f, c = std::cos (tilt), s = std::sin (tilt);
+            const float x = c * ux + s * uy, y = -s * ux + c * uy;
+            const V eye { 0.0f, 2.1f, -15.0f }, ahead = (eye * -1.0f).unit();
+            const V right = V { 0, 1, 0 }.cross (ahead).unit(), up = ahead.cross (right);
+            V v = (ahead + right * (x * 0.62f) + up * (y * 0.62f)).unit();
+            V p = eye + v * 7.0f;
+            const V spin = p.cross (v);
+            const float spin2 = spin.dot (spin);
+
+            float closest = 100.0f;
+            for (int i = 0; i < 220; ++i)
             {
-                tint = entry.colour;
+                const float d2 = p.dot (p), d = std::sqrt (d2);
+                closest = juce::jmin (closest, d);
+                if (d < 1.02f) { ray.swallowed = true; break; }
+                if (d > 17.0f && p.dot (v) > 0.0f) break;
+                const float step = juce::jlimit (0.03f, 0.5f, d * 0.06f);
+                v = v + p * (-1.5f * spin2 / (d2 * d2 * d) * step);
+                const V next = p + v * step;
+                // (light that has almost circled the hole makes a ring too thin to draw)
+                if (p.y * next.y < 0.0f && ray.count < 2 && closest > 1.75f)
+                {
+                    const float k = p.y / (p.y - next.y);
+                    const float mx = p.x + (next.x - p.x) * k, mz = p.z + (next.z - p.z) * k;
+                    const float r = std::sqrt (mx * mx + mz * mz);
+                    if (r > innerEdge && r < farthest)
+                    {
+                        // The side turning towards you looks brighter
+                        const float speed = V { -mz / r, 0.0f, mx / r }.dot (v.unit() * -1.0f);
+                        ray.cross[ray.count++] = { r, std::atan2 (mz, mx), std::pow (1.0f + 0.42f * speed, 3.0f) * glass::smoothstep (1.75f, 2.35f, closest) };
+                    }
+                }
+                p = next;
             }
-            else
+            return ray;
+        }
+
+        Traced()
+        {
+            const int workers = juce::jlimit (1, 4, juce::SystemStats::getNumCpus() / 2);
+            std::vector<std::thread> threads;
+            for (int t = 0; t < workers; ++t)
+                threads.emplace_back ([this, t, workers]
+                {
+                    for (int y = t; y < h; y += workers)
+                        for (int x = 0; x < w; ++x)
+                            rays[(size_t) (y * w + x)] = trace (((float) x / (w - 1) * 2.0f - 1.0f) * spanX, (1.0f - (float) y / (h - 1) * 2.0f) * spanY);
+                });
+            for (auto& t : threads) t.join();
+        }
+    };
+
+    const Traced& traced() { static const Traced t; return t; }
+
+    // Streaks of gas, by ring and by angle
+    struct Gas
+    {
+        std::vector<float> density = std::vector<float> ((size_t) (ringCount * turnCount));
+
+        static float hash (int x, int y)
+        {
+            auto n = (juce::uint32) (x * 374761393 + y * 668265263);
+            n = (n ^ (n >> 13)) * 1274126177u;
+            return (float) ((n ^ (n >> 16)) & 0xffff) / 65535.0f;
+        }
+        static float noise (float x, float y)
+        {
+            const float fx = std::floor (x), fy = std::floor (y);
+            const int ix = (int) fx, iy = (int) fy;
+            float u = x - fx, v = y - fy;
+            u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+            const float a = hash (ix, iy) + u * (hash (ix + 1, iy) - hash (ix, iy));
+            const float b = hash (ix, iy + 1) + u * (hash (ix + 1, iy + 1) - hash (ix, iy + 1));
+            return a + v * (b - a);
+        }
+        Gas()
+        {
+            for (int r = 0; r < ringCount; ++r)
             {
-                const float mix = std::max(0.0f, std::min(1.0f, weight / (totalWeight + weight + 1.0e-5f)));
-                tint = tint.interpolatedWith(entry.colour, mix);
+                const float rr = innerEdge + (farthest - innerEdge) * (float) r / ringCount;
+                for (int a = 0; a < turnCount; ++a)
+                {
+                    const float th = juce::MathConstants<float>::twoPi * (float) a / turnCount;
+                    const float c = std::cos (th), s = std::sin (th);
+                    density[(size_t) (r * turnCount + a)] = 0.55f * noise (rr * 7.0f + c * 1.6f + 40.0f, 3.0f + s * 1.6f + 40.0f)
+                                                          + 0.45f * noise (rr * 19.0f + c * 2.6f + 90.0f, 9.0f + s * 2.6f + 90.0f);
+                }
+            }
+        }
+    };
+
+    const Gas& gas() { static const Gas g; return g; }
+
+    //==============================================================================
+    class VoidPicture : public glass::Picture
+    {
+    public:
+        VoidPicture (NullReverbAudioProcessor& p, glass::Editor& e) : processor (p), editor (e)
+        {
+            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+            for (auto* id : { "bloom", "darkness", "drift", "damp", "mix", "freezeOn" })
+                values.push_back (p.getParameters().getRawParameterValue (id));
+        }
+        ~VoidPicture() override { stop(); }
+
+        void mouseDown (const juce::MouseEvent& e) override { lastY = e.position.y; }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            editor.nudge ("bloom", (lastY - e.position.y) / (float) getHeight() * 0.8f);
+            lastY = e.position.y;
+        }
+
+        void draw (glass::Field& f, double, float dt) override
+        {
+            const auto& source = traced();
+            const auto& streaks = gas();
+
+            const auto ease = [dt] (float& now, float target, float rate) { now += (target - now) * juce::jmin (1.0f, dt * rate); };
+            const auto target = [this] (size_t i) { return values[i]->load(); };
+            if (! started) { size = target (0); attack = target (1); drift = target (2); damp = target (3); mix = target (4); started = true; }
+            ease (size, target (0), 9.0f); ease (attack, target (1), 9.0f); ease (drift, target (2), 5.0f); ease (damp, target (3), 9.0f); ease (mix, target (4), 9.0f);
+            const float level = juce::jmin (1.0f, processor.currentAmplitude.load() * 2.4f);
+            ease (energy, level, level > energy ? 14.0f : 3.0f);
+
+            if (f.w != mapW || f.h != mapH || std::abs (size - mapSize) > 0.0008f) remap (f, source);
+
+            // The gas nearer the middle goes round faster, which would wind it into ever finer
+            // threads, so two copies take turns and each starts again while it cannot be seen
+            clock += dt * (0.25f + drift * 1.4f) / 26.0f;
+            clock -= std::floor (clock);
+            const float second = clock < 0.5f ? clock + 0.5f : clock - 0.5f;
+            const float weight = 1.0f - std::abs (clock * 2.0f - 1.0f);
+            for (int r = 0; r < ringCount; ++r)
+            {
+                const float rr = innerEdge + (farthest - innerEdge) * (float) r / ringCount;
+                const float turns = 26.0f * 6.4f / std::pow (rr, 1.5f) / juce::MathConstants<float>::twoPi;
+                offsetA[(size_t) r] = (int) ((clock - 0.5f) * turns * turnCount) + turnCount * 64;
+                offsetB[(size_t) r] = (int) ((second - 0.5f) * turns * turnCount) + turnCount * 64 + 377;
             }
 
-            totalWeight += weight;
+            const float outer = 6.0f + 3.0f * size, soft = 3.4f - 2.3f * attack;
+            const float gain = (0.9f + energy * 3.6f) * (0.35f + mix * 1.1f);
+            for (int i = 0; i < 256; ++i) contrast[(size_t) i] = std::pow ((float) i / 255.0f, soft);
+            for (int r = 0; r < ringCount; ++r)
+            {
+                const float rr = innerEdge + (farthest - innerEdge) * (float) r / ringCount, x = (rr - innerEdge) / (outer - innerEdge);
+                shade[(size_t) r] = x < 1.0f ? glass::smoothstep (0.0f, 0.06f, x) * std::pow (1.0f - x, 1.0f + damp * 2.6f) : 0.0f;
+                blueness[(size_t) r] = glass::smoothstep (0.0f, 0.75f, x + damp * 0.18f);
+            }
+
+            const float haze = (0.030f + energy * 0.10f) * (0.4f + mix);
+            for (size_t i = 0; i < map.size(); ++i)
+            {
+                const auto& m = map[i];
+                float open = 1.0f, white = 0.0f, blue = 0.0f;
+                for (int k = 0; k < m.count; ++k)
+                {
+                    const auto ring = (size_t) m.ring[k];
+                    if (shade[ring] <= 0.0f) continue;
+                    const auto* row = streaks.density.data() + ring * turnCount;
+                    const float g = row[(m.turn[k] + offsetA[ring]) & (turnCount - 1)] * weight
+                                  + row[(m.turn[k] + offsetB[ring]) & (turnCount - 1)] * (1.0f - weight);
+                    // Mixing two copies flattens them, so put the contrast back
+                    const float full = 0.5f + (g - 0.5f) / std::sqrt (weight * weight + (1.0f - weight) * (1.0f - weight));
+                    const float density = shade[ring] * contrast[(size_t) juce::jlimit (0, 255, (int) (full * 255.0f))];
+                    const float light = open * density * m.boost[k] * gain;
+                    white += light * (1.0f - blueness[ring]) * 1.25f;
+                    blue += light * blueness[ring];
+                    open *= 1.0f - juce::jmin (0.9f, density * 0.75f);
+                }
+                f.white[i] = f.white[i] * m.clear * open + white;
+                f.blue[i] = blue + haze * m.haze * m.clear;
+            }
         }
 
-        return tint.withAlpha(1.0f);
+    private:
+        struct Pixel { juce::uint16 ring[2], turn[2]; float boost[2]; float haze, clear; int count; };
+
+        // Works out what each pixel sees for this size of void
+        void remap (const glass::Field& f, const Traced& source)
+        {
+            mapW = f.w; mapH = f.h; mapSize = size;
+            map.resize ((size_t) (f.w * f.h));
+            const float zoom = (0.98f + (0.56f - 0.98f) * size) * 1.72f;
+
+            for (int y = 0; y < f.h; ++y)
+                for (int x = 0; x < f.w; ++x)
+                {
+                    const float ux = ((float) x + 0.5f - 0.5f * (float) f.w) / (float) f.h * zoom;
+                    const float uy = (0.5f - ((float) y + 0.5f) / (float) f.h - 0.045f) * zoom;
+                    const float sx = juce::jlimit (0.0f, (float) Traced::w - 1.01f, (ux / Traced::spanX + 1.0f) * 0.5f * (Traced::w - 1));
+                    const float sy = juce::jlimit (0.0f, (float) Traced::h - 1.01f, (1.0f - uy / Traced::spanY) * 0.5f * (Traced::h - 1));
+                    const int ix = (int) sx, iy = (int) sy;
+                    const float fx = sx - (float) ix, fy = sy - (float) iy;
+                    const Ray* near[] = { &source.rays[(size_t) (iy * Traced::w + ix)], &source.rays[(size_t) (iy * Traced::w + ix + 1)],
+                                          &source.rays[(size_t) ((iy + 1) * Traced::w + ix)], &source.rays[(size_t) ((iy + 1) * Traced::w + ix + 1)] };
+                    const float share[] = { (1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy };
+
+                    auto& m = map[(size_t) (y * f.w + x)];
+                    int best = 0;
+                    float seen = 0.0f;
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        if (share[i] > share[best]) best = i;
+                        if (! near[i]->swallowed) seen += share[i];
+                    }
+                    m.count = near[best]->count;
+                    m.clear = seen;
+                    m.haze = std::exp (-std::sqrt (ux * ux + uy * uy) * 1.1f);
+
+                    for (int k = 0; k < m.count; ++k)
+                    {
+                        const auto& centre = near[best]->cross[k];
+                        float r = 0, a = 0, b = 0, total = 0;
+                        for (int i = 0; i < 4; ++i)
+                        {
+                            // Find the same strand of gas in the neighbouring ray
+                            const Crossing* match = nullptr;
+                            float da = 0.0f;
+                            for (int j = 0; j < near[i]->count && match == nullptr; ++j)
+                            {
+                                const auto& other = near[i]->cross[j];
+                                da = std::remainder (other.angle - centre.angle, juce::MathConstants<float>::twoPi);
+                                if (std::abs (other.radius - centre.radius) < 0.6f && std::abs (da) < 0.5f) match = &other;
+                            }
+                            if (match == nullptr) continue;
+                            const auto& c = *match;
+                            r += c.radius * share[i]; a += da * share[i]; b += c.boost * share[i]; total += share[i];
+                        }
+                        r /= total; a = centre.angle + a / total; b /= total;
+                        m.ring[k] = (juce::uint16) juce::jlimit (0, ringCount - 1, (int) ((r - innerEdge) / (farthest - innerEdge) * ringCount));
+                        m.turn[k] = (juce::uint16) ((int) ((a / juce::MathConstants<float>::twoPi + 1.0f) * turnCount) & (turnCount - 1));
+                        // Rings too thin to draw fade out instead of breaking into dots
+                        m.boost[k] = b * glass::smoothstep (0.4f, 0.95f, total);
+                    }
+                }
+        }
+
+        NullReverbAudioProcessor& processor;
+        glass::Editor& editor;
+        std::vector<std::atomic<float>*> values;
+        std::vector<Pixel> map;
+        std::array<int, ringCount> offsetA {}, offsetB {};
+        std::array<float, ringCount> shade {}, blueness {};
+        std::array<float, 256> contrast {};
+        int mapW = 0, mapH = 0;
+        float mapSize = -1.0f, size = 0, attack = 0, drift = 0, damp = 0, mix = 0, energy = 0, clock = 0.3f, lastY = 0;
+        bool started = false;
     };
+}
 
-    const float colourDensity = std::max(0.25f, std::min(1.5f, 0.35f + audioLevel * 1.2f));
+//==============================================================================
+NullReverbAudioProcessorEditor::NullReverbAudioProcessorEditor (NullReverbAudioProcessor& p)
+    : glass::Editor (p, p.getParameters(), "Null Reverb", 562.0f)
+{
+    setPicture (std::make_unique<VoidPicture> (p, *this));
 
-    for (const auto& blob : nebulaBlobs)
+    addDial ("bloom", "Void");
+    addDial ("darkness", "Attack");
+    addDial ("drift", "Drift");
+    addDial ("damp", "Damp");
+    addDial ("width", "Width");
+    addDial ("mix", "Mix");
+    addWord ("Freeze", "freezeOn");
+
+    reading = [this] () -> std::pair<juce::String, juce::String>
     {
-        const float baseAngle = blob.angle;
-        const float swirl     = std::sin(animationTime * (0.24f + blob.speed * 0.32f) + blob.flickerPhase);
-        const float shear     = std::cos(animationTime * (0.16f + blob.speed * 0.22f) + blob.flickerPhase * 0.65f);
-        const float pulse     = 0.55f + audioLevel * 0.85f + swirl * 0.28f;
-
-        float organicDistance = blob.distance * (0.55f + 0.25f * swirl + audioLevel * 0.3f);
-        float wobbleX = shear * (14.0f + blob.radius * 0.12f);
-        float wobbleY = swirl * (12.0f + blob.radius * 0.1f);
-
-        float x = voidCentreX + std::cos(baseAngle) * organicDistance + wobbleX;
-        float y = voidCentreY + std::sin(baseAngle) * (organicDistance * 0.7f) + wobbleY;
-        float radius = blob.radius * (0.45f + pulse * 0.75f);
-
-        float alpha = 0.04f + audioLevel * 0.3f + swirl * 0.07f;
-        alpha = std::max(0.02f, std::min(0.36f, alpha));
-
-        const juce::Colour paletteColour = controlTint(blob.flickerPhase + organicDistance * 0.01f);
-        juce::Colour coolTone = juce::Colour::fromHSV(blob.hue, 0.35f, 0.9f, alpha * 0.7f).interpolatedWith(paletteColour, 0.35f);
-        juce::Colour warmTone = paletteColour.withAlpha(alpha * 0.5f);
-        juce::Colour highlight = paletteColour.brighter(0.45f).withAlpha(std::max(0.04f, std::min(0.65f, alpha * 1.6f)));
-
-        for (int layer = 0; layer < 3; ++layer)
-        {
-            const float layerScale = 1.0f + layer * 0.4f;
-            float layerAlpha = alpha * (0.35f - layer * 0.08f); // Reduced alpha for softness
-            if (layerAlpha <= 0.005f)
-                continue;
-
-            // Geometry is significantly larger than the gradient to avoid hard edges
-            const float gradientRadius = radius * 1.5f * layerScale;
-            const float geometryRadius = gradientRadius * 1.5f; 
-
-            juce::ColourGradient haloGradient(coolTone.withAlpha(layerAlpha * 0.6f), x, y,
-                                              warmTone.withAlpha(0.0f),
-                                              x + gradientRadius,
-                                              y + gradientRadius,
-                                              true);
-            haloGradient.addColour(0.2f, warmTone.withAlpha(layerAlpha * (0.5f + 0.2f * audioLevel)));
-            haloGradient.addColour(0.6f, coolTone.withAlpha(layerAlpha * 0.08f));
-            haloGradient.addColour(1.0f, juce::Colours::transparentBlack); // Ensure explicit fade to zero
-            g.setGradientFill(haloGradient);
-
-            g.fillEllipse(x - geometryRadius,
-                          y - geometryRadius * 0.9f,
-                          geometryRadius * 2.0f,
-                          geometryRadius * 1.8f);
-        }
-
-        // Soft body gradient (Cloud-like)
-        const float bodyRad = radius * 1.2f;
-        juce::ColourGradient bodyGradient(paletteColour.withAlpha(alpha * 0.5f), x, y,
-                                          paletteColour.withAlpha(0.0f), x + bodyRad * 1.2f, y + bodyRad * 1.2f, true);
-        bodyGradient.addColour(0.4f, highlight.withAlpha(highlight.getFloatAlpha() * (0.4f + audioLevel * 0.3f)));
-        bodyGradient.addColour(1.0f, juce::Colours::transparentBlack);
-        g.setGradientFill(bodyGradient);
-        
-        // Draw body geometry larger than gradient
-        g.fillEllipse(x - bodyRad * 1.5f,
-                      y - bodyRad * 1.3f,
-                      bodyRad * 3.0f,
-                      bodyRad * 2.6f);
-
-        // Removed the solid core ellipse to eliminate the "hard dot" in the center.
-        // Instead, add a very faint highlight glow if needed, but keeping it diaphanous.
-
-        const int wispCount = static_cast<int>(4 + colourDensity * 6.0f);
-        for (int w = 0; w < wispCount; ++w)
-        {
-            float wPhase = blob.flickerPhase + w * 1.19f;
-            float orbit = radius * (0.12f + 0.45f * std::sin(animationTime * 0.7f + wPhase));
-            float wX = x + std::cos(wPhase) * orbit + shear * 8.0f;
-            float wY = y + std::sin(wPhase * 0.55f) * orbit * 0.8f + swirl * 6.0f;
-            // Larger wisp size for softer edges
-            float wSize = radius * (0.25f + 0.2f * colourDensity) * (0.65f + 0.35f * std::sin(animationTime * 0.95f + wPhase));
-
-            juce::Colour wColour = controlTint(wPhase * 0.3f + baseAngle).withAlpha(0.02f + 0.05f * colourDensity);
-            
-            // Use a gradient for wisps too instead of solid fill
-            juce::ColourGradient wispGrad(wColour, wX, wY, wColour.withAlpha(0.0f), wX + wSize, wY + wSize, true);
-            g.setGradientFill(wispGrad);
-            g.fillEllipse(wX - wSize, wY - wSize * 0.8f, wSize * 2.0f, wSize * 1.6f);
-        }
-    }
-
-    // Soft highlight overlay to emulate gas wisps
-    juce::ColourGradient veilGradient(juce::Colour::fromRGBA(30, 50, 90, 120).withAlpha(0.08f + audioLevel * 0.12f),
-                                      voidCentreX, voidCentreY - nebulaRadius * 0.4f,
-                                      juce::Colour::fromRGBA(90, 30, 80, 80).withAlpha(0.02f + audioLevel * 0.04f),
-                                      voidCentreX, voidCentreY + nebulaRadius * 0.8f, true);
-    veilGradient.addColour(0.35, juce::Colour::fromRGBA(180, 120, 255, 90).withAlpha(0.04f + audioLevel * 0.05f));
-    g.setGradientFill(veilGradient);
-    g.fillEllipse(voidCentreX - nebulaRadius * 0.75f,
-                  voidCentreY - nebulaRadius * 0.55f,
-                  nebulaRadius * 1.5f,
-                  nebulaRadius * 1.15f);
-    
-    // 4. Draw Neon Arcs (BEFORE sliders, so they appear behind)
-    auto drawArc = [&](juce::Slider& slider) {
-        auto bounds = slider.getBounds();
-        auto centreX = bounds.getCentreX();
-        auto centreY = bounds.getCentreY();
-        auto radius = bounds.getWidth() / 2.0f - 10.0f;
-        auto arcRadius = radius + 12.0f;
-        
-        float rotaryStartAngle = juce::MathConstants<float>::pi * 1.2f;
-        float rotaryEndAngle = juce::MathConstants<float>::pi * 2.8f;
-        float sliderPos = (slider.getValue() - slider.getMinimum()) / (slider.getMaximum() - slider.getMinimum());
-        auto currentAngle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
-        
-        auto arcStroke = 3.0f;
-        auto neonBlue = juce::Colour(0xff00d4ff);
-        
-        // Background arc
-        juce::Path backgroundArc;
-        backgroundArc.addCentredArc(centreX, centreY, arcRadius, arcRadius, 0.0f, 
-                                   rotaryStartAngle, rotaryEndAngle, true);
-        g.setColour(juce::Colour(0xff1a3a52).withAlpha(0.3f));
-        g.strokePath(backgroundArc, juce::PathStrokeType(arcStroke));
-        
-        // Value arc with glow
-        juce::Path valueArc;
-        valueArc.addCentredArc(centreX, centreY, arcRadius, arcRadius, 0.0f, 
-                              rotaryStartAngle, currentAngle, true);
-        
-        g.setColour(neonBlue.withAlpha(0.15f));
-        g.strokePath(valueArc, juce::PathStrokeType(arcStroke + 6.0f));
-        g.setColour(neonBlue.withAlpha(0.3f));
-        g.strokePath(valueArc, juce::PathStrokeType(arcStroke + 3.0f));
-        g.setColour(neonBlue.withAlpha(0.9f));
-        g.strokePath(valueArc, juce::PathStrokeType(arcStroke));
+        if (value ("freezeOn") > 0.5f) return { "Held", "until you let go" };
+        const float seconds = SpectralBlur::tailSeconds (value ("bloom"));
+        return { (seconds < 10.0f ? juce::String (seconds, 1) : juce::String (juce::roundToInt (seconds))) + " s", "tail" };
     };
-    
-    // Draw arcs for all sliders
-    drawArc(voidSlider);
-    drawArc(driftSlider);
-    drawArc(attackSlider);
-    drawArc(mixSlider);
-    drawArc(dampSlider);
-    
-    // 4. Parameter Labels (drawn below knobs)
-    g.setFont(14.0f);
-    g.setColour(juce::Colours::grey.brighter(0.5f));
-    
-    auto drawLabel = [&](juce::String text, juce::Rectangle<int> knobBounds) {
-        auto labelArea = knobBounds.withY(knobBounds.getBottom() + 5).withHeight(20);
-        g.drawText(text.toUpperCase(), labelArea, juce::Justification::centred, false);
-    };
-    
-    drawLabel("Drift", driftSlider.getBounds());
-    drawLabel("Attack", attackSlider.getBounds());
-    drawLabel("Void", voidSlider.getBounds());
-    drawLabel("Mix", mixSlider.getBounds());
-    drawLabel("Damp", dampSlider.getBounds());
-    
-    // 5. Version
-    g.setFont(10.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.2f));
-    g.drawText("v1.13.08", getLocalBounds().removeFromBottom(20), juce::Justification::bottomRight, false);
-}
-
-void NullReverbAudioProcessorEditor::resized()
-{
-    auto bounds = getLocalBounds().reduced(20);
-    bounds.removeFromTop(50); // Header
-    
-    // Central large VOID knob
-    int centerKnobSize = 200;
-    auto centerArea = bounds.withSizeKeepingCentre(centerKnobSize, centerKnobSize);
-    voidSlider.setBounds(centerArea);
-    
-    // Corner knobs - smaller size
-    int cornerKnobSize = 80;
-    int margin = 30;
-    
-    // Top-left: DRIFT
-    driftSlider.setBounds(margin, bounds.getY() + margin, cornerKnobSize, cornerKnobSize);
-    
-    // Top-right: ATTACK
-    attackSlider.setBounds(getWidth() - margin - cornerKnobSize, bounds.getY() + margin, cornerKnobSize, cornerKnobSize);
-    
-    // Bottom-left: MIX
-    mixSlider.setBounds(margin, getHeight() - margin - cornerKnobSize - 40, cornerKnobSize, cornerKnobSize);
-    
-    // Bottom-right: DAMP
-    dampSlider.setBounds(getWidth() - margin - cornerKnobSize, getHeight() - margin - cornerKnobSize - 40, cornerKnobSize, cornerKnobSize);
-}
-
-void NullReverbAudioProcessorEditor::timerCallback()
-{
-    animationTime += 0.05f; // Increment animation time
-
-    const float target = audioProcessor.currentAmplitude.load();
-    const float smoothing = 0.12f; // responsiveness
-    displayedLevel = (1.0f - smoothing) * displayedLevel + smoothing * target;
-
-    repaint(); // Continuously repaint to update arcs and animation smoothly
+    open();
 }

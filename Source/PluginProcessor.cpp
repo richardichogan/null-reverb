@@ -29,7 +29,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout NullReverbAudioProcessor::cr
     // The IDs are the original ones. The names are what Ableton shows.
     const auto add = [&params] (const char* id, const char* name, float start)
     {
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, name, 0.0f, 1.0f, start));
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, name,
+            juce::NormalisableRange<float> (0.0f, 1.0f), start, juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; })
+                .withValueFromStringFunction ([] (const juce::String& t) { return t.getFloatValue() / 100.0f; })));
     };
 
     add ("bloom", "Void", 0.45f);

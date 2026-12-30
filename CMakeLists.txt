@@ -20,11 +20,13 @@ juce_add_plugin(NullReverb
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/logo.png"
 )
 
-juce_add_binary_data(NullReverbAssets
+juce_add_binary_data(NullFonts
+    HEADER_NAME NullFonts.h
+    NAMESPACE NullFonts
     SOURCES
-        Resources/background-image.png
-        Resources/Control-Knob-Large.png
-        Resources/Control-Knob-Small.png
+        Source/look/fonts/HankenLight.ttf
+        Source/look/fonts/HankenRegular.ttf
+        Source/look/fonts/HankenMedium.ttf
 )
 
 # Source Files
@@ -35,19 +37,9 @@ target_sources(NullReverb
         Source/PluginEditor.cpp
         Source/PluginEditor.h
         
-        # DSP Modules
-        Source/dsp/Utilities.h
+        Source/look/BlackGlass.h
         Source/dsp/SpectralBlur.h
         Source/dsp/SpectralBlur.cpp
-        Source/dsp/GranularEngine.h
-        Source/dsp/GranularEngine.cpp
-        Source/dsp/ModalBank.h
-        Source/dsp/ModalBank.cpp
-        Source/dsp/ToneSculpt.h
-        Source/dsp/StereoBloom.h
-        Source/dsp/StereoBloom.cpp
-        Source/dsp/FreezeBloom.h
-        Source/dsp/FreezeBloom.cpp
 )
 
 # JUCE Modules
@@ -62,7 +54,7 @@ target_link_libraries(NullReverb
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
-        NullReverbAssets
+        NullFonts
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
