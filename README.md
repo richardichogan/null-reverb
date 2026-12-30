@@ -15,10 +15,12 @@ A dark, atmospheric reverb plugin from Null Invocation.
 ### Prerequisites
 - CMake 3.15+
 - Xcode (macOS)
-- JUCE Framework (included)
+- JUCE Framework (fetched with the repo, see below)
 
 ### macOS
 ```bash
+git clone --recurse-submodules https://github.com/richardichogan/null-reverb.git
+cd null-reverb
 mkdir build
 cd build
 cmake ..
