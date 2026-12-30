@@ -18,19 +18,12 @@ namespace
     constexpr int totalSamples = static_cast<int>(sampleRate * testDurationSeconds);
     constexpr int channels = 2;
 
-    constexpr float minDenseBlockRatio = 0.1f;
-    constexpr float minRmsRetention = 0.8f;
     constexpr float silenceRmsThreshold = 1.0e-4f;
     constexpr float silencePeakThreshold = 5.0e-4f;
     constexpr float minTonalRatio = 5.8f;
-    constexpr float maxRmsRetention = 1.35f;
     constexpr float maxHeadroomPeak = 1.05f;
     constexpr float maxHighBloomPeak = 1.3f;
     constexpr float maxHighBloomCrest = 4.0f;
-    constexpr float maxImpulseWetPeak = 0.55f;
-    constexpr float maxImpulseMixPeak = 0.95f;
-    constexpr float maxImpulseCrest = 3.2f;
-    constexpr float minImpulseDensity = 0.18f;
     constexpr int tonalFftOrder = 11; // 2048-point FFT
     constexpr int tonalFftSize = 1 << tonalFftOrder;
 
@@ -42,25 +35,6 @@ namespace
         float maxBlockRms = 0.0f;
         float silenceFraction = 0.0f;
     };
-
-    void generatePulseTrain(juce::AudioBuffer<float>& buffer)
-    {
-        buffer.clear();
-
-        const int pulseSpacing = static_cast<int>(sampleRate * 0.5); // every 500 ms
-        const int pulseLength = static_cast<int>(sampleRate * 0.02); // 20 ms pulses
-
-        for (int pulseStart = 0; pulseStart < buffer.getNumSamples(); pulseStart += pulseSpacing)
-        {
-            for (int n = 0; n < pulseLength && (pulseStart + n) < buffer.getNumSamples(); ++n)
-            {
-                const float env = 1.0f - static_cast<float>(n) / static_cast<float>(pulseLength);
-                const float sampleValue = env; // simple ramp down pulse
-                for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-                    buffer.addSample(ch, pulseStart + n, sampleValue);
-            }
-        }
-    }
 
     void generateConstantTone(juce::AudioBuffer<float>& buffer, float amplitude)
     {
@@ -78,20 +52,6 @@ namespace
 
             for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
                 buffer.setSample(ch, sample, value);
-        }
-    }
-
-    void generateImpulseTrain(juce::AudioBuffer<float>& buffer, float amplitude)
-    {
-        buffer.clear();
-        const int spacing = static_cast<int>(sampleRate * 0.25); // every 250 ms
-        const int width = static_cast<int>(sampleRate * 0.01);    // 10 ms pulse, no envelope
-        for (int pos = 0; pos < buffer.getNumSamples(); pos += spacing)
-        {
-            const int end = std::min(pos + width, buffer.getNumSamples());
-            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-                for (int n = pos; n < end; ++n)
-                    buffer.setSample(ch, n, amplitude);
         }
     }
 
@@ -210,53 +170,6 @@ namespace
                   << "  Silence fraction: " << stats.silenceFraction * 100.0f << "%\n";
     }
 
-    TestOutcome runPulseDensityTest()
-    {
-        juce::AudioBuffer<float> dry(channels, totalSamples);
-        juce::AudioBuffer<float> wet(channels, totalSamples);
-        generatePulseTrain(dry);
-        wet.makeCopyOf(dry);
-
-        SpectralBlur blur;
-        blur.prepare(sampleRate, samplesPerBlock);
-        blur.setParams(1.0f, 0.5f, 0.5f, 0.5f);
-        blur.process(wet);
-
-        const auto dryStats = analyseBuffer(dry, 2048);
-        const auto wetStats = analyseBuffer(wet, 2048);
-
-        printStats("[Pulse Density] Dry", dryStats);
-        printStats("[Pulse Density] Wet", wetStats);
-
-        const float rmsRatio = wetStats.rms / (dryStats.rms + 1.0e-6f);
-        const float blockRatio = wetStats.minBlockRms / (wetStats.maxBlockRms + 1.0e-6f);
-
-        TestOutcome outcome { "PulseDensity", true, "" };
-
-        if (rmsRatio < minRmsRetention)
-        {
-            outcome.passed = false;
-            outcome.detail += "Wet RMS drop (ratio=" + std::to_string(rmsRatio) + ")\n";
-        }
-
-        if (blockRatio < minDenseBlockRatio)
-        {
-            outcome.passed = false;
-            outcome.detail += "Blocks still pulse-like (ratio=" + std::to_string(blockRatio) + ")\n";
-        }
-
-        if (wetStats.silenceFraction > 0.25f)
-        {
-            outcome.passed = false;
-            outcome.detail += "Too many quiet blocks (silence fraction=" + std::to_string(wetStats.silenceFraction) + ")\n";
-        }
-
-        if (outcome.passed)
-            outcome.detail = "Dense bloom maintained with >=80% RMS retention.";
-
-        return outcome;
-    }
-
     TestOutcome runSilenceIdleTest()
     {
         juce::AudioBuffer<float> dry(channels, totalSamples);
@@ -288,46 +201,6 @@ namespace
 
         if (outcome.passed)
             outcome.detail = "Idle noise floor below -80 dB.";
-
-        return outcome;
-    }
-
-    TestOutcome runGainRetentionTest()
-    {
-        juce::AudioBuffer<float> dry(channels, totalSamples);
-        juce::AudioBuffer<float> wet(channels, totalSamples);
-        generateConstantTone(dry, 0.25f);
-        wet.makeCopyOf(dry);
-
-        SpectralBlur blur;
-        blur.prepare(sampleRate, samplesPerBlock);
-        blur.setParams(0.7f, 0.35f, 0.35f, 0.35f);
-        blur.process(wet);
-
-        const auto dryStats = analyseBuffer(dry, 2048);
-        const auto wetStats = analyseBuffer(wet, 2048);
-
-        printStats("[Gain Retention] Dry", dryStats);
-        printStats("[Gain Retention] Wet", wetStats);
-
-        const float rmsRatio = wetStats.rms / (dryStats.rms + 1.0e-6f);
-
-        TestOutcome outcome { "GainRetention", true, "" };
-
-        if (rmsRatio < minRmsRetention)
-        {
-            outcome.passed = false;
-            outcome.detail = "Gain loss detected (ratio=" + std::to_string(rmsRatio) + ")";
-        }
-        else if (rmsRatio > maxRmsRetention)
-        {
-            outcome.passed = false;
-            outcome.detail = "Output too hot (ratio=" + std::to_string(rmsRatio) + ")";
-        }
-        else
-        {
-            outcome.detail = "RMS retained at " + std::to_string(rmsRatio * 100.0f) + "%";
-        }
 
         return outcome;
     }
@@ -514,63 +387,104 @@ namespace
         return outcome;
     }
 
-    TestOutcome runImpulseMixStabilityTest()
+    // ---- What each dial promises ----
+
+    // Half a second of noise, then silence, with one set of dials
+    juce::AudioBuffer<float> playNoise(double fs, float bloom, float drift, float attack, float damp,
+                                       double seconds, bool freezeAfterOneSecond = false)
     {
-        juce::AudioBuffer<float> impulse(channels, totalSamples);
-        juce::AudioBuffer<float> wet(channels, totalSamples);
-        generateImpulseTrain(impulse, 1.0f);
-        wet.makeCopyOf(impulse);
+        juce::AudioBuffer<float> out(channels, static_cast<int>(fs * seconds));
+        out.clear();
+        juce::Random random(7);
+        for (int n = 0; n < static_cast<int>(fs * 0.5); ++n)
+        {
+            const float value = (random.nextFloat() * 2.0f - 1.0f) * 0.35f;
+            for (int ch = 0; ch < channels; ++ch)
+                out.setSample(ch, n, value);
+        }
 
         SpectralBlur blur;
-        blur.prepare(sampleRate, samplesPerBlock);
-        // Use damp=0.0f to ensure full bloom density for stability test
-        blur.setParams(0.9f, 0.4f, 0.5f, 0.0f);
-        blur.process(wet);
-
-        const auto wetStats = analyseBuffer(wet, 1024);
-        const float wetRatio = wetStats.minBlockRms / (wetStats.maxBlockRms + 1.0e-6f);
-
-        juce::AudioBuffer<float> mix50(channels, totalSamples);
-        mix50.makeCopyOf(wet);
-        mix50.applyGain(0.5f);
-        for (int ch = 0; ch < channels; ++ch)
-            mix50.addFrom(ch, 0, impulse, ch, 0, totalSamples, 0.5f);
-
-        const auto mixStats = analyseBuffer(mix50, 1024);
-        const float mixCrest = mixStats.peak / (mixStats.rms + 1.0e-6f);
-
-        TestOutcome outcome { "ImpulseMixStability", true, "" };
-
-        if (wetStats.peak > maxImpulseWetPeak)
+        blur.prepare(fs, samplesPerBlock);
+        blur.setParams(bloom, drift, attack, damp);
+        for (int start = 0; start < out.getNumSamples(); start += samplesPerBlock)
         {
-            outcome.passed = false;
-            outcome.detail += "Wet impulse peak too hot (" + std::to_string(wetStats.peak) + ")\n";
+            if (freezeAfterOneSecond && start > fs)
+                blur.setFreeze(true);
+            float* parts[] = { out.getWritePointer(0, start), out.getWritePointer(1, start) };
+            juce::AudioBuffer<float> block(parts, channels, std::min(samplesPerBlock, out.getNumSamples() - start));
+            blur.process(block);
         }
+        return out;
+    }
 
-        if (wetRatio < minImpulseDensity)
+    float levelDb(const juce::AudioBuffer<float>& b, double fs, double from, double length = 0.2)
+    {
+        return juce::Decibels::gainToDecibels(b.getRMSLevel(0, static_cast<int>(from * fs), static_cast<int>(length * fs)), -200.0f);
+    }
+
+    // Rough centre of the sound in Hz
+    float brightness(const juce::AudioBuffer<float>& b, double fs, double from)
+    {
+        double change = 0.0, energy = 1.0e-20;
+        const auto* d = b.getReadPointer(0);
+        for (int i = static_cast<int>(from * fs); i < static_cast<int>((from + 0.5) * fs); ++i)
         {
-            outcome.passed = false;
-            outcome.detail += "Wet blocks still pulse-like (ratio=" + std::to_string(wetRatio) + ")\n";
+            change += (d[i] - d[i - 1]) * (d[i] - d[i - 1]);
+            energy += d[i] * d[i];
         }
+        return static_cast<float>(fs / juce::MathConstants<double>::twoPi * std::sqrt(change / energy));
+    }
 
-        if (mixStats.peak > maxImpulseMixPeak)
+    TestOutcome check(const std::string& name, bool passed, const std::string& detail) { return { name, passed, detail }; }
+
+    TestOutcome runDampTest()
+    {
+        const auto bright = playNoise(sampleRate, 0.5f, 0.3f, 0.2f, 0.0f, 2.0);
+        const auto middle = playNoise(sampleRate, 0.5f, 0.3f, 0.2f, 0.5f, 2.0);
+        const auto dark = playNoise(sampleRate, 0.5f, 0.3f, 0.2f, 1.0f, 2.0);
+        const float a = brightness(bright, sampleRate, 1.0), b = brightness(middle, sampleRate, 1.0), c = brightness(dark, sampleRate, 1.0);
+        return check("DampGetsDarker", a > b * 1.5f && b > c * 1.5f && levelDb(bright, sampleRate, 1.0) > -40.0f,
+                     std::to_string(a) + " > " + std::to_string(b) + " > " + std::to_string(c) + " Hz");
+    }
+
+    TestOutcome runAttackTest()
+    {
+        const auto fast = playNoise(sampleRate, 0.5f, 0.3f, 0.0f, 0.5f, 2.0);
+        const auto slow = playNoise(sampleRate, 0.5f, 0.3f, 1.0f, 0.5f, 2.0);
+        const float early = levelDb(fast, sampleRate, 0.1) - levelDb(slow, sampleRate, 0.1);
+        return check("AttackSwells", early > 12.0f && levelDb(slow, sampleRate, 1.0) > levelDb(slow, sampleRate, 0.3) + 6.0f,
+                     "slow setting is " + std::to_string(early) + " dB quieter at the start");
+    }
+
+    TestOutcome runVoidTest()
+    {
+        const auto small = playNoise(sampleRate, 0.0f, 0.3f, 0.0f, 0.0f, 5.0);
+        const auto large = playNoise(sampleRate, 1.0f, 0.3f, 0.0f, 0.0f, 5.0);
+        const float lost = levelDb(small, sampleRate, 0.6) - levelDb(small, sampleRate, 2.6);
+        const float kept = levelDb(large, sampleRate, 0.6) - levelDb(large, sampleRate, 4.6);
+        return check("VoidSetsLength", lost > 50.0f && kept < 10.0f,
+                     "small loses " + std::to_string(lost) + " dB in 2s, large " + std::to_string(kept) + " dB in 4s");
+    }
+
+    TestOutcome runFreezeTest()
+    {
+        const auto held = playNoise(sampleRate, 0.3f, 0.6f, 0.0f, 0.8f, 20.0, true);
+        const float change = levelDb(held, sampleRate, 18.0, 1.5) - levelDb(held, sampleRate, 2.0, 1.5);
+        const float tone = brightness(held, sampleRate, 19.0) / brightness(held, sampleRate, 2.0);
+        return check("FreezeHolds", std::abs(change) < 1.5f && tone > 0.85f && tone < 1.18f,
+                     "level moved " + std::to_string(change) + " dB in 16s");
+    }
+
+    TestOutcome runSampleRateTest()
+    {
+        const auto fade = [](double fs)
         {
-            outcome.passed = false;
-            outcome.detail += "50% mix peak too hot (" + std::to_string(mixStats.peak) + ")\n";
-        }
-
-        if (mixCrest > maxImpulseCrest)
-        {
-            outcome.passed = false;
-            outcome.detail += "50% mix crest factor too sharp (" + std::to_string(mixCrest) + ")\n";
-        }
-
-        if (outcome.passed)
-            outcome.detail = "Wet peak=" + std::to_string(wetStats.peak)
-                             + " mix peak=" + std::to_string(mixStats.peak)
-                             + " crest=" + std::to_string(mixCrest);
-
-        return outcome;
+            const auto b = playNoise(fs, 0.4f, 0.3f, 0.2f, 0.5f, 4.0);
+            return levelDb(b, fs, 1.0, 0.5) - levelDb(b, fs, 3.0, 0.5);
+        };
+        const float a = fade(44100.0), b = fade(48000.0), c = fade(96000.0);
+        return check("SameAtEverySampleRate", std::abs(a - b) < 3.0f && std::abs(c - b) < 3.0f,
+                     "fades " + std::to_string(a) + ", " + std::to_string(b) + ", " + std::to_string(c) + " dB");
     }
 }
 
@@ -581,14 +495,16 @@ int main()
     printHighBloomTonalRatio();
 
     std::vector<TestOutcome> results;
-    results.push_back(runPulseDensityTest());
     results.push_back(runSilenceIdleTest());
-    results.push_back(runGainRetentionTest());
     results.push_back(runTonalIntegrityTest());
     results.push_back(runHighBloomNoiseTest());
     results.push_back(runHighBloomStabilityTest());
     results.push_back(runOutputHeadroomTest());
-    results.push_back(runImpulseMixStabilityTest());
+    results.push_back(runDampTest());
+    results.push_back(runAttackTest());
+    results.push_back(runVoidTest());
+    results.push_back(runFreezeTest());
+    results.push_back(runSampleRateTest());
 
     bool allPassed = true;
     for (const auto& result : results)
@@ -600,7 +516,7 @@ int main()
 
     if (allPassed)
     {
-        std::cout << "[PASS] SpectralBlur cleared density, idle, and gain tests.\n";
+        std::cout << "[PASS] SpectralBlur passed every test.\n";
         return 0;
     }
 

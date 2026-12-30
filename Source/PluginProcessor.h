@@ -10,11 +10,6 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "dsp/SpectralBlur.h"
-#include "dsp/GranularEngine.h"
-#include "dsp/ModalBank.h"
-#include "dsp/StereoBloom.h"
-#include "dsp/ToneSculpt.h"
-#include "dsp/FreezeBloom.h"
 
 class NullReverbAudioProcessor : public juce::AudioProcessor
 {
@@ -60,14 +55,10 @@ private:
     // Basic state
     float currentSampleRate = 44100.0f;
     
-    // DSP Modules - Ambient Cloud Engine
-    SpectralBlur spectralBlur;
-    GranularEngine granular;
-    ModalBank modal;
-    StereoBloom stereo;
-    ToneSculpt tone;
-    FreezeBloom freeze;
-    
+    SpectralBlur reverb;
+    juce::AudioBuffer<float> dry;
+    juce::SmoothedValue<float> mixSmooth, widthSmooth;
+
     // Helper to create parameter layout
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 

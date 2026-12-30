@@ -1,120 +1,133 @@
 /*
   ==============================================================================
     SpectralBlur.h
-    Ambient Bloom - Clean Implementation (v1.11.00)
-    High Density Reverberator
+    Null Reverb - the reverb engine
+
+    input -> diffusers -> swell line -> two cross-fed tanks -> moving taps
+
+    Every length is given in seconds or in samples at 48 kHz and scaled to the
+    real sample rate, so the reverb sounds the same in every project.
   ==============================================================================
 */
 
 #pragma once
 #include <juce_dsp/juce_dsp.h>
-#include "Utilities.h"
+#include <array>
+#include <vector>
 
 class SpectralBlur
 {
 public:
-    void prepare(double sampleRate, int samplesPerBlock);
-    void setParams(float bloom, float drift, float darkness, float damp);
-    void process(juce::AudioBuffer<float>& audio);
+    void prepare (double sampleRate, int samplesPerBlock);
+
+    // All 0 to 1.
+    // bloom  (Void)   how long the tail lasts, about 1 second to 1 minute
+    // drift           how much the tail moves
+    // attack          how slowly the reverb swells in, straight away to about 1 second
+    // damp            0 = bright, 1 = dark
+    void setParams (float bloom, float drift, float attack, float damp);
+
+    // Holds whatever is in the tail, and lets nothing new in, until released
+    void setFreeze (bool shouldHold) { freezeTarget = shouldHold ? 1.0f : 0.0f; }
+
+    void process (juce::AudioBuffer<float>& audio);
 
 private:
-    struct SimpleDelay {
+    // Circular buffer that can be read between samples
+    struct Line
+    {
         std::vector<float> buffer;
-        int writePos = 0;
-        
-        void resize(int len) {
-            buffer.resize(static_cast<size_t>(len), 0.0f);
-            writePos = 0;
+        int pos = 0;
+
+        void resize (int len)
+        {
+            buffer.assign ((size_t) len, 0.0f);
+            pos = 0;
         }
-        
-        float process(float in) {
-            buffer[(size_t)writePos] = in;
-            float out = buffer[(size_t)writePos]; // 0 delay? No, should lookback
-            // But for simple tank, we read then write
-            writePos++;
-            if (writePos >= (int)buffer.size()) writePos = 0;
-            return out; // This is a 1-block delay if we don't look back? 
-            // Wait, standard implementation:
+
+        void write (float in)
+        {
+            buffer[(size_t) pos] = in;
+            if (++pos >= (int) buffer.size()) pos = 0;
         }
-        
-        float readAt(int delay) {
-             int r = writePos - delay;
-             if (r < 0) r += (int)buffer.size();
-             return buffer[(size_t)r];
+
+        float at (int delay) const
+        {
+            int r = pos - delay;
+            if (r < 0) r += (int) buffer.size();
+            return buffer[(size_t) r];
         }
-        
-        void write(float in) {
-            buffer[(size_t)writePos] = in;
-            writePos++;
-            if (writePos >= (int)buffer.size()) writePos = 0;
+
+        float linear (float delay) const
+        {
+            const int i = (int) delay;
+            const float f = delay - (float) i;
+            return at (i) + f * (at (i + 1) - at (i));
+        }
+
+        // Smoother than a straight line between samples, so movement does not dull the tail
+        float cubic (float delay) const
+        {
+            const int i = (int) delay;
+            const float f = delay - (float) i;
+            const float a = at (i - 1), b = at (i), c = at (i + 1), d = at (i + 2);
+            const float m1 = 0.5f * (c - a), m2 = 0.5f * (d - b);
+            const float f2 = f * f, f3 = f2 * f;
+            return (2 * f3 - 3 * f2 + 1) * b + (f3 - 2 * f2 + f) * m1
+                 + (3 * f2 - 2 * f3) * c + (f3 - f2) * m2;
         }
     };
-    
-    struct ModulatedAllpass {
-        std::vector<float> buffer;
-        int writePos = 0;
+
+    struct Allpass
+    {
+        Line line;
+        float length = 1000.0f;
         float phase = 0.0f;
-        int len = 1000;
-        
-        void resize(int size) {
-            len = size;
-            buffer.assign(static_cast<size_t>(size + 500), 0.0f);
-            writePos = 0;
-            phase = 0.0f;
+
+        void prepare (float lengthInSamples, float startPhase)
+        {
+            length = std::round (lengthInSamples);
+            phase = startPhase;
+            line.resize ((int) (length * 1.1f) + 128);
         }
-        
-        float process(float in, float g, float depth, float rate) {
-            int maxLen = (int)buffer.size();
-            phase += rate; 
-            if (phase > 6.2831853f) phase -= 6.2831853f;
-            
-            float mod = std::sin(phase) * depth;
-            float d = (float)len + mod;
-            
-            // Hermite modulation
-            float r = (float)writePos - d;
-            while(r < 0) r += (float)maxLen;
-            while(r >= maxLen) r -= (float)maxLen;
-            
-            int i = (int)r;
-            float f = r - i;
-            int i1 = i;
-            int i2 = (i + 1) % maxLen;
-            
-            // Linear is fine for density
-            float delayed = buffer[(size_t)i1] * (1.0f - f) + buffer[(size_t)i2] * f;
-            
-            float out = -in * g + delayed;
-            buffer[(size_t)writePos] = in + out * g;
-            
-            writePos++; 
-            if(writePos >= maxLen) writePos = 0;
-            
+
+        float process (float in, float g, float depth, float rate)
+        {
+            phase += rate;
+            if (phase > juce::MathConstants<float>::twoPi) phase -= juce::MathConstants<float>::twoPi;
+
+            const float delayed = line.cubic (length + std::sin (phase) * depth);
+            const float out = delayed - in * g;
+            line.write (in + out * g);
             return out;
         }
     };
 
-    double fs = 48000.0;
-    bool initialized = false;
+    // Glides to a new value so that turning a dial never clicks
+    struct Glide
+    {
+        float now = 0.0f, target = 0.0f, coef = 0.001f;
+        float next() { return now += coef * (target - now); }
+    };
 
-    // Params
-    float decay = 0.5f;
-    float damping = 0.5f;
-    float globalDepth = 0.0f;
-    float globalRate = 0.0f;
-    float bloomAmt = 0.0f; 
-    float diffusion = 0.70f;
-    
-    // Tank A
-    SimpleDelay delayA;
-    ModulatedAllpass apA[4]; // 4 series allpasses inside tank
-    float lpfA = 0.0f;
-    
-    // Tank B
-    SimpleDelay delayB;
-    ModulatedAllpass apB[4];
-    float lpfB = 0.0f;
-    
-    // Input Diffusers
-    ModulatedAllpass preDiff[4];
+    static constexpr int numTaps = 48;
+    struct Tap { float time, gainA, gainB; };
+
+    double fs = 48000.0;
+    float scale = 1.0f;
+    bool initialised = false;
+    bool firstParams = true;
+
+    std::array<Allpass, 4> diffuser, tankA, tankB;
+    Line swell, delayA, delayB;
+    std::array<Tap, numTaps> taps {};
+
+    int lengthA = 0, lengthB = 0;
+    float lowPassA = 0.0f, lowPassB = 0.0f;
+    float highPassState = 0.0f, highPassCoef = 0.0f;
+    float tapPhase = 0.0f;
+
+    Glide decay, damping, depth, swellTime, inputGain, freeze;
+    float freezeTarget = 0.0f;
+    float modRate = 0.0f;
 };

@@ -25,35 +25,21 @@ NullReverbAudioProcessor::~NullReverbAudioProcessor()
 juce::AudioProcessorValueTreeState::ParameterLayout NullReverbAudioProcessor::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
-    
-    // Ambient Bloom Parameters
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "bloom", "BLOOM", 0.0f, 1.0f, 0.5f));
-    
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "drift", "DRIFT", 0.0f, 1.0f, 0.3f));
-    
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "darkness", "DARKNESS", 0.0f, 1.0f, 0.5f));
-    
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "body", "BODY", 0.0f, 1.0f, 0.4f));
-    
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "width", "WIDTH", 0.0f, 1.0f, 0.5f));
-    
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "mix", "MIX", 0.0f, 1.0f, 0.5f));
-    
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "damp", "DAMP", 0.0f, 1.0f, 0.6f));
-    
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "freezeMix", "FREEZE MIX", 0.0f, 1.0f, 0.0f));
-    
-    params.push_back(std::make_unique<juce::AudioParameterBool>(
-        "freezeOn", "FREEZE", false));
-    
+
+    // The IDs are the original ones. The names are what Ableton shows.
+    const auto add = [&params] (const char* id, const char* name, float start)
+    {
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, name, 0.0f, 1.0f, start));
+    };
+
+    add ("bloom", "Void", 0.45f);
+    add ("drift", "Drift", 0.3f);
+    add ("darkness", "Attack", 0.2f);
+    add ("damp", "Damp", 0.5f);
+    add ("width", "Width", 0.5f);
+    add ("mix", "Mix", 0.35f);
+    params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "freezeOn", 1 }, "Freeze", false));
+
     return { params.begin(), params.end() };
 }
 
@@ -80,7 +66,7 @@ bool NullReverbAudioProcessor::isMidiEffect() const
 
 double NullReverbAudioProcessor::getTailLengthSeconds() const
 {
-    return 30.0;
+    return 60.0;
 }
 
 int NullReverbAudioProcessor::getNumPrograms()
@@ -111,13 +97,13 @@ void NullReverbAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
 {
     currentSampleRate = static_cast<float>(sampleRate);
     
-    // Initialize all DSP modules
-    spectralBlur.prepare(sampleRate, samplesPerBlock);
-    granular.prepare(sampleRate, samplesPerBlock);
-    modal.prepare(sampleRate, samplesPerBlock);
-    stereo.prepare(sampleRate, samplesPerBlock);
-    tone.prepare(sampleRate, samplesPerBlock);
-    freeze.prepare(sampleRate, samplesPerBlock);
+    reverb.prepare (sampleRate, samplesPerBlock);
+    dry.setSize (2, samplesPerBlock);
+
+    for (auto* s : { &mixSmooth, &widthSmooth })
+        s->reset (sampleRate, 0.03);
+    mixSmooth.setCurrentAndTargetValue (*parameters.getRawParameterValue ("mix"));
+    widthSmooth.setCurrentAndTargetValue (*parameters.getRawParameterValue ("width"));
 }
 
 void NullReverbAudioProcessor::releaseResources()
@@ -144,61 +130,44 @@ void NullReverbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
         buffer.clear(i, 0, buffer.getNumSamples());
     
-    // Read parameters
-    const float bloom     = *parameters.getRawParameterValue("bloom");
-    const float drift     = *parameters.getRawParameterValue("drift");
-    const float darkness  = *parameters.getRawParameterValue("darkness");
-    const float body      = *parameters.getRawParameterValue("body");
-    const float width     = *parameters.getRawParameterValue("width");
-    const float mix       = *parameters.getRawParameterValue("mix");
-    const float damp      = *parameters.getRawParameterValue("damp");
-    const float freezeMix = *parameters.getRawParameterValue("freezeMix");
-    const bool  freezeOn  = *parameters.getRawParameterValue("freezeOn") > 0.5f;
-    
-    // Map parameters to DSP modules
-    spectralBlur.setParams(bloom, drift, darkness, damp);
-    granular.setParams(bloom, drift);
-    modal.setParams(body, drift, damp);
-    tone.setParams(darkness, body);
-    stereo.setParams(width, darkness);
-    freeze.setParams(freezeMix, freezeOn, darkness, damp);
-    
-    // Save dry signal for mixing
-    juce::AudioBuffer<float> dry;
-    dry.makeCopyOf(buffer);
-    
-    // Create wet buffer
-    juce::AudioBuffer<float> wet;
-    wet.makeCopyOf(buffer);
-    
-    // Process through DSP chain
-    // tone.pre(wet);              // Pre-emphasis/tilt
-    spectralBlur.process(wet);  // Spectral smearing + dark tilt
-    // granular.process(wet);      // Granular texture
-    // modal.process(wet);         // Modal resonance body
-    // stereo.process(wet);        // Stereo width/decorrelation
-    // freeze.process(wet, dry);   // Freeze bed layer
-    // tone.post(wet);             // Post-emphasis/damping
-    
-    // Dry/wet mix
-    float currentMax = 0.0f;
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-    {
-        auto* dryPtr = dry.getReadPointer(ch);
-        auto* wetPtr = wet.getReadPointer(ch);
-        auto* out = buffer.getWritePointer(ch);
-        
-        for (int i = 0; i < buffer.getNumSamples(); ++i)
-        {
-            float w = wetPtr[i];
-            // Amplitude follower for UI
-            float absW = std::abs(w);
-            if (absW > currentMax) currentMax = absW;
+    const int numSamples = buffer.getNumSamples();
+    if (buffer.getNumChannels() < 2 || numSamples == 0)
+        return;
 
-            out[i] = (1.0f - mix) * dryPtr[i] + mix * w;
-        }
+    const auto value = [this] (const char* id) { return parameters.getRawParameterValue (id)->load(); };
+
+    reverb.setParams (value ("bloom"), value ("drift"), value ("darkness"), value ("damp"));
+    reverb.setFreeze (value ("freezeOn") > 0.5f);
+    mixSmooth.setTargetValue (value ("mix"));
+    widthSmooth.setTargetValue (value ("width"));
+
+    dry.setSize (2, numSamples, false, false, true);
+    for (int ch = 0; ch < 2; ++ch)
+        dry.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+
+    reverb.process (buffer);
+
+    auto* left = buffer.getWritePointer (0);
+    auto* right = buffer.getWritePointer (1);
+    const auto* dryL = dry.getReadPointer (0);
+    const auto* dryR = dry.getReadPointer (1);
+    float currentMax = 0.0f;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        // Width: 0 is mono, halfway is natural, 1 is as wide as it goes
+        const float mid = 0.5f * (left[i] + right[i]);
+        const float side = 0.5f * (left[i] - right[i]) * widthSmooth.getNextValue() * 2.0f;
+        const float wetL = mid + side, wetR = mid - side;
+        currentMax = juce::jmax (currentMax, std::abs (wetL), std::abs (wetR));
+
+        // Equal power, so the sound does not dip in the middle of the dial
+        const float angle = mixSmooth.getNextValue() * juce::MathConstants<float>::halfPi;
+        const float dryGain = std::cos (angle), wetGain = std::sin (angle);
+        left[i]  = dryL[i] * dryGain + wetL * wetGain;
+        right[i] = dryR[i] * dryGain + wetR * wetGain;
     }
-    
+
     // Smooth decay for visualizer
     float prev = currentAmplitude.load();
     float target = currentMax;
